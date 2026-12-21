@@ -17,12 +17,27 @@ Commands (prefix: !, configurable via BOT_PREFIX in .env):
 
 Audio is streamed (never downloaded to disk) via yt-dlp + FFmpeg.
 
+Features
+  * Interactive now-playing panel (album art, progress bar, pause/play, skip,
+    stop, −10s/+10s seek, and a seconds-input seek modal) posted in the channel
+    where !play was used and updated live as tracks change.
+  * Seek is implemented by restarting FFmpeg at a `-ss` offset, so it works on
+    seekable media (files/recorded video) but is best-effort on live streams.
+  * Discord has no native "drag-to-seek" UI component, so seek is via the
+    ±10s buttons and the seek modal.
+
 Spotify / Apple Music notes:
-  * Those services' audio is DRM-protected and cannot be streamed directly.
+  * Their audio is DRM-protected and cannot be streamed directly.
   * GrooveKatBot resolves the URL to track metadata via the public APIs, then
     searches YouTube for the matching audio and streams that.
   * Spotify requires SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET in .env.
   * Apple Music uses the public iTunes Search API (no credentials needed).
+
+Screenshare / video:
+  * discord.py exposes no public screenshare or send-video API for bot voice
+    clients (no FFmpegVideoSource, no video methods on VoiceClient), so a bot
+    account cannot start a screenshare live stream. Video / live-stream URLs are
+    played as audio through FFmpeg.
 """
 
 import asyncio
@@ -30,6 +45,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 from collections import deque
@@ -173,7 +189,6 @@ async def apple_music_queries(url: str) -> list[str]:
     """Resolve an Apple Music URL to a list of 'Artist - Track' search queries."""
     queries: list[str] = []
 
-    # 1) Try lookup by the numeric ID embedded in the URL
     m = APPLE_ID_RE.search(url)
     if m:
         try:
@@ -183,7 +198,6 @@ async def apple_music_queries(url: str) -> list[str]:
         except Exception:
             pass
 
-    # 2) Fallback: term search from a readable path segment
     if not queries:
         pm = re.search(r"/(?:album|playlist|song|artist)/([^?/]+)/\d+", url)
         term = pm.group(1).replace("-", " ") if pm else None
@@ -198,19 +212,59 @@ async def apple_music_queries(url: str) -> list[str]:
     return queries
 
 
-# --- Track model / resolution ----------------------------------------------
+# --- Track model ------------------------------------------------------------
 @dataclass
 class Track:
     title: str
     url: str
     stream_url: str
     requester: discord.Member | None
+    thumbnail: str | None = None
+    duration: int | None = None
+    source: str | None = None
 
 
 queues: dict[int, deque[Track]] = {}
 current: dict[int, Track] = {}
 
+# Per-guild playback state: track, start_time, offset, paused, paused_at
+play_state: dict[int, dict] = {}
+# Per-guild control panel: channel + message
+panels: dict[int, dict] = {}
+# Last context per guild (used by the after() callback to chain tracks)
+last_ctx: dict[int, commands.Context] = {}
+
 MAX_PLAYLIST_TRACKS = 50
+
+
+def fmt_time(seconds: float | None) -> str:
+    if not seconds:
+        return "0:00"
+    seconds = int(seconds)
+    m, s = divmod(seconds, 60)
+    h, m = divmod(m, 60)
+    if h:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m}:{s:02d}"
+
+
+def progress_bar(pos: float, dur: float, width: int = 14) -> str:
+    if not dur or dur <= 0:
+        return "?" * width
+    ratio = min(max(pos / dur, 0.0), 1.0)
+    filled = int(ratio * width)
+    return "▬" * filled + "🔘" + "▬" * (width - filled - 1)
+
+
+def get_position(guild_id: int) -> float:
+    st = play_state.get(guild_id)
+    if not st:
+        return 0.0
+    base = st.get("offset", 0.0)
+    start = st.get("start_time", time.time())
+    if st.get("paused"):
+        return base + (st.get("paused_at", start) - start)
+    return base + (time.time() - start)
 
 
 async def extract_track(url: str, requester: discord.Member | None) -> Track:
@@ -229,6 +283,9 @@ async def extract_track(url: str, requester: discord.Member | None) -> Track:
         url=info.get("webpage_url") or url,
         stream_url=info["url"],
         requester=requester,
+        thumbnail=info.get("thumbnail"),
+        duration=info.get("duration"),
+        source="YouTube",
     )
 
 
@@ -249,6 +306,9 @@ async def track_from_query(query: str, requester: discord.Member | None) -> Trac
         url=info.get("webpage_url") or f"https://www.youtube.com/watch?v={vid}",
         stream_url=info["url"],
         requester=requester,
+        thumbnail=info.get("thumbnail"),
+        duration=info.get("duration"),
+        source="YouTube",
     )
 
 
@@ -264,6 +324,8 @@ async def resolve_source(url: str, requester: discord.Member | None) -> list[Tra
         tracks = []
         for q in queries[:MAX_PLAYLIST_TRACKS]:
             tracks.append(await track_from_query(q, requester))
+        for t in tracks:
+            t.source = "Spotify"
         return tracks
 
     if APPLE_MUSIC_RE.search(url):
@@ -273,10 +335,22 @@ async def resolve_source(url: str, requester: discord.Member | None) -> list[Tra
         tracks = []
         for q in queries[:MAX_PLAYLIST_TRACKS]:
             tracks.append(await track_from_query(q, requester))
+        for t in tracks:
+            t.source = "Apple Music"
         return tracks
 
-    # Default: direct URL via yt-dlp (YouTube, radio stream, etc.)
-    return [await extract_track(url, requester)]
+    # Default: direct URL via yt-dlp (YouTube, radio stream, video file, etc.)
+    track = await extract_track(url, requester)
+    low = url.lower()
+    if "open.spotify.com" in low:
+        track.source = "Spotify"
+    elif "music.apple.com" in low or "itunes.apple.com" in low:
+        track.source = "Apple Music"
+    elif "youtube.com" in low or "youtu.be" in low:
+        track.source = "YouTube"
+    else:
+        track.source = "Stream"
+    return [track]
 
 
 def get_vc(guild_id: int) -> discord.VoiceClient | None:
@@ -286,15 +360,222 @@ def get_vc(guild_id: int) -> discord.VoiceClient | None:
     return None
 
 
+# --- Control panel ----------------------------------------------------------
+class SeekModal(discord.ui.Modal, title="Seek to position"):
+    seconds = discord.ui.TextInput(
+        label="Seconds",
+        placeholder="e.g. 45",
+        min_length=1,
+        max_length=10,
+    )
+
+    def __init__(self, guild_id: int):
+        super().__init__()
+        self.guild_id = guild_id
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        try:
+            pos = float(self.seconds.value)
+        except ValueError:
+            return await interaction.response.send_message(
+                "Please enter a valid number of seconds.", ephemeral=True)
+        await interaction.response.defer()
+        await seek_to(self.guild_id, pos)
+        await refresh_panel(self.guild_id)
+
+
+class NowPlayingView(discord.ui.View):
+    def __init__(self, guild_id: int):
+        super().__init__(timeout=None)
+        self.guild_id = guild_id
+
+    def _paused(self) -> bool:
+        return bool(play_state.get(self.guild_id, {}).get("paused"))
+
+    @discord.ui.button(label="⏸️ Pause", style=discord.ButtonStyle.secondary, row=0)
+    async def pause_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        vc = get_vc(self.guild_id)
+        if not vc or not vc.is_connected():
+            return await interaction.response.send_message("Not connected to voice.", ephemeral=True)
+        st = play_state.get(self.guild_id)
+        if not st:
+            return await interaction.response.send_message("Nothing is playing.", ephemeral=True)
+        if self._paused():
+            vc.resume()
+            st["paused"] = False
+            st["offset"] = get_position(self.guild_id)
+            st["start_time"] = time.time()
+            st["paused_at"] = None
+            button.label = "⏸️ Pause"
+        else:
+            vc.pause()
+            st["paused"] = True
+            st["paused_at"] = time.time()
+            button.label = "▶️ Resume"
+        await interaction.response.defer()
+        await refresh_panel(self.guild_id)
+
+    @discord.ui.button(label="⏭️ Skip", style=discord.ButtonStyle.primary, row=0)
+    async def skip_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        vc = get_vc(self.guild_id)
+        if not vc or not vc.is_connected():
+            return await interaction.response.send_message("Not connected to voice.", ephemeral=True)
+        if not vc.is_playing() and not vc.is_paused():
+            return await interaction.response.send_message("Nothing is playing.", ephemeral=True)
+        await interaction.response.defer()
+        vc.stop()  # triggers after() -> play_next
+
+    @discord.ui.button(label="⏹️ Stop", style=discord.ButtonStyle.danger, row=0)
+    async def stop_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        vc = get_vc(self.guild_id)
+        if not vc or not vc.is_connected():
+            return await interaction.response.send_message("Not connected to voice.", ephemeral=True)
+        await interaction.response.defer()
+        queues.get(self.guild_id, deque()).clear()
+        current.pop(self.guild_id, None)
+        play_state.pop(self.guild_id, None)
+        vc.stop()
+        await refresh_panel(self.guild_id, cleared=True)
+
+    @discord.ui.button(label="⏪ −10s", style=discord.ButtonStyle.secondary, row=1)
+    async def seek_back_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer()
+        await seek_by(self.guild_id, -10)
+        await refresh_panel(self.guild_id)
+
+    @discord.ui.button(label="⏩ +10s", style=discord.ButtonStyle.secondary, row=1)
+    async def seek_fwd_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer()
+        await seek_by(self.guild_id, 10)
+        await refresh_panel(self.guild_id)
+
+    @discord.ui.button(label="🔍 Seek", style=discord.ButtonStyle.secondary, row=1)
+    async def seek_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(SeekModal(self.guild_id))
+
+
+async def seek_by(guild_id: int, delta: float) -> None:
+    vc = get_vc(guild_id)
+    st = play_state.get(guild_id)
+    if not vc or not st:
+        return
+    pos = max(get_position(guild_id) + delta, 0.0)
+    await seek_to(guild_id, pos, vc=vc)
+
+
+async def seek_to(guild_id: int, pos: float, vc: discord.VoiceClient | None = None) -> None:
+    if vc is None:
+        vc = get_vc(guild_id)
+    st = play_state.get(guild_id)
+    if not vc or not st or not vc.is_connected():
+        return
+    track = st["track"]
+    vc.stop()
+    st["offset"] = pos
+    st["start_time"] = time.time()
+    st["paused"] = False
+    st["paused_at"] = None
+    before = f"-ss {pos} {FFMPEG_OPTIONS['before_options']}"
+    source = discord.FFmpegPCMAudio(track.stream_url, before_options=before,
+                                    options=FFMPEG_OPTIONS["options"])
+
+    def after(error: Exception | None) -> None:
+        if error:
+            print(f"[GrooveKatBot] playback error: {error}")
+        try:
+            fut = asyncio.run_coroutine_threadsafe(play_next(last_ctx.get(guild_id), vc), bot.loop)
+            fut.result(timeout=5)
+        except Exception as exc:  # pragma: no cover - loop shutdown path
+            print(f"[GrooveKatBot] failed to schedule next track: {exc}")
+
+    vc.play(source, after=after)
+
+
+async def refresh_panel(guild_id: int, cleared: bool = False) -> None:
+    data = panels.get(guild_id)
+
+    if cleared:
+        if data and data.get("message"):
+            try:
+                await data["message"].edit(embed=discord.Embed(
+                    title="Stopped", description="Playback stopped.",
+                    color=discord.Color.red()), view=None)
+            except discord.HTTPException:
+                pass
+        panels.pop(guild_id, None)
+        play_state.pop(guild_id, None)
+        return
+
+    st = play_state.get(guild_id)
+    if not st:
+        if data and data.get("message"):
+            try:
+                await data["message"].delete()
+            except discord.HTTPException:
+                pass
+            panels.pop(guild_id, None)
+        return
+
+    track = st["track"]
+    embed = discord.Embed(
+        title=track.title,
+        url=track.url,
+        description=f"Source: {track.source or 'Unknown'}",
+        color=discord.Color.blurple(),
+    )
+    if track.thumbnail:
+        embed.set_thumbnail(url=track.thumbnail)
+    pos = get_position(guild_id)
+    dur = track.duration or 0
+    embed.add_field(
+        name="Position",
+        value=f"{progress_bar(pos, dur)}  {fmt_time(pos)} / {fmt_time(dur) if dur else '?'}",
+        inline=False,
+    )
+    if track.requester:
+        embed.set_footer(text=f"Requested by {track.requester.display_name}")
+    view = NowPlayingView(guild_id)
+
+    if data and data.get("message"):
+        try:
+            await data["message"].edit(embed=embed, view=view)
+        except discord.HTTPException:
+            pass
+        return
+
+    # Send a new panel in the channel where !play was invoked.
+    target_channel = None
+    if data and data.get("channel"):
+        target_channel = data["channel"]
+    elif guild_id in last_ctx:
+        target_channel = last_ctx[guild_id].channel
+    if not target_channel:
+        return
+    try:
+        msg = await target_channel.send(embed=embed, view=view)
+        panels[guild_id] = {"channel": target_channel, "message": msg}
+    except discord.HTTPException:
+        pass
+
+
 async def play_next(ctx: commands.Context, vc: discord.VoiceClient) -> None:
     guild_id = ctx.guild.id
+    last_ctx[guild_id] = ctx
+    panels.setdefault(guild_id, {})["channel"] = ctx.channel
+
     q = queues.get(guild_id)
     if not q:
         current.pop(guild_id, None)
+        play_state.pop(guild_id, None)
+        await refresh_panel(guild_id, cleared=True)
         return
 
     track = q.popleft()
     current[guild_id] = track
+
+    st = {"track": track, "start_time": time.time(), "paused": False,
+          "offset": 0.0, "paused_at": None}
+    play_state[guild_id] = st
 
     source = discord.FFmpegPCMAudio(track.stream_url, **FFMPEG_OPTIONS)
 
@@ -308,15 +589,7 @@ async def play_next(ctx: commands.Context, vc: discord.VoiceClient) -> None:
             print(f"[GrooveKatBot] failed to schedule next track: {exc}")
 
     vc.play(source, after=after)
-
-    embed = discord.Embed(
-        title="Now Playing",
-        description=f"[{track.title}]({track.url})",
-        color=discord.Color.green(),
-    )
-    if track.requester:
-        embed.set_footer(text=f"Requested by {track.requester.display_name}")
-    await ctx.send(embed=embed)
+    await refresh_panel(guild_id)
 
 
 @bot.event
@@ -364,7 +637,14 @@ async def leave(ctx: commands.Context) -> None:
     if vc:
         queues.pop(ctx.guild.id, None)
         current.pop(ctx.guild.id, None)
+        play_state.pop(ctx.guild.id, None)
         await vc.disconnect(force=True)
+        data = panels.pop(ctx.guild.id, None)
+        if data and data.get("message"):
+            try:
+                await data["message"].delete()
+            except discord.HTTPException:
+                pass
         await ctx.send("Left the voice channel. 👋")
     else:
         await ctx.send("I'm not in a voice channel.")
@@ -383,6 +663,8 @@ async def play(ctx: commands.Context, *, url: str) -> None:
         vc = await ctx.author.voice.channel.connect()
 
     q = queues.setdefault(ctx.guild.id, deque())
+    last_ctx[ctx.guild.id] = ctx
+    panels.setdefault(ctx.guild.id, {})["channel"] = ctx.channel
 
     async with ctx.typing():
         try:
@@ -419,9 +701,11 @@ async def skip(ctx: commands.Context) -> None:
 async def stop(ctx: commands.Context) -> None:
     queues.get(ctx.guild.id, deque()).clear()
     current.pop(ctx.guild.id, None)
+    play_state.pop(ctx.guild.id, None)
     vc = get_vc(ctx.guild.id)
     if vc and vc.is_playing():
         vc.stop()
+    await refresh_panel(ctx.guild.id, cleared=True)
     await ctx.send("Stopped and cleared the queue. ⏹️")
 
 
@@ -430,6 +714,12 @@ async def pause(ctx: commands.Context) -> None:
     vc = get_vc(ctx.guild.id)
     if vc and vc.is_playing():
         vc.pause()
+        st = play_state.get(ctx.guild.id)
+        if st:
+            st["paused"] = True
+            st["paused_at"] = time.time()
+            st["offset"] = get_position(ctx.guild_id)
+        await refresh_panel(ctx.guild.id)
         await ctx.send("Paused ⏸️")
     else:
         await ctx.send("Nothing is playing to pause.")
@@ -440,6 +730,13 @@ async def resume(ctx: commands.Context) -> None:
     vc = get_vc(ctx.guild.id)
     if vc and vc.is_paused():
         vc.resume()
+        st = play_state.get(ctx.guild.id)
+        if st:
+            st["paused"] = False
+            st["offset"] = get_position(ctx.guild_id)
+            st["start_time"] = time.time()
+            st["paused_at"] = None
+        await refresh_panel(ctx.guild.id)
         await ctx.send("Resumed ▶️")
     else:
         await ctx.send("Nothing is paused.")
@@ -460,16 +757,27 @@ async def queue_cmd(ctx: commands.Context) -> None:
 
 @bot.command(name="np", aliases=["nowplaying"], help="Show what's playing now.")
 async def np_cmd(ctx: commands.Context) -> None:
-    cur = current.get(ctx.guild.id)
-    if not cur:
+    st = play_state.get(ctx.guild.id)
+    if not st:
         return await ctx.send("Nothing is playing right now.")
+    track = st["track"]
     embed = discord.Embed(
         title="Now Playing",
-        description=f"[{cur.title}]({cur.url})",
+        url=track.url,
+        description=f"Source: {track.source or 'Unknown'}",
         color=discord.Color.blurple(),
     )
-    if cur.requester:
-        embed.set_footer(text=f"Requested by {cur.requester.display_name}")
+    if track.thumbnail:
+        embed.set_thumbnail(url=track.thumbnail)
+    pos = get_position(ctx.guild_id)
+    dur = track.duration or 0
+    embed.add_field(
+        name="Position",
+        value=f"{progress_bar(pos, dur)}  {fmt_time(pos)} / {fmt_time(dur) if dur else '?'}",
+        inline=False,
+    )
+    if track.requester:
+        embed.set_footer(text=f"Requested by {track.requester.display_name}")
     await ctx.send(embed=embed)
 
 

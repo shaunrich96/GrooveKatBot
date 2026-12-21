@@ -13,6 +13,25 @@ A Discord bot that joins voice channels and plays radios / YouTube music live st
 
 Audio is streamed, never downloaded to disk, via **yt-dlp + FFmpeg**.
 
+### Interactive now-playing panel
+
+When you run `!play`, GrooveKatBot posts a control panel in that channel with:
+
+* **Album art** (thumbnail) and track title
+* **Progress bar** with current time / duration
+* Buttons: ⏸️ Pause / ▶️ Resume, ⏭️ Skip, ⏹️ Stop, ⏪ −10s, ⏩ +10s, 🔍 Seek
+* 🔍 Seek opens a modal where you type the exact seconds to jump to
+
+The panel updates live as tracks change. Seek works by restarting FFmpeg at a `-ss` offset, so it's reliable on seekable media (files/recorded video) and best-effort on live streams.
+
+Discord has no native "drag-to-seek" UI component for bots, so seeking is via the ±10s buttons and the seconds-input modal.
+
+### Screenshare / video live streams
+
+discord.py exposes **no public screenshare or send-video API for bot voice clients** (there is no `FFmpegVideoSource` and no video methods on `VoiceClient`), so a bot account cannot start a screenshare live stream in a Discord voice channel.
+
+Video URLs and live-stream URLs are still supported — GrooveKatBot extracts and plays their **audio** through FFmpeg. You'll hear the video/live stream, but there is no video/screen-share feed.
+
 ### Spotify & Apple Music
 
 Spotify and Apple Music audio is DRM-protected and cannot be streamed directly. GrooveKatBot

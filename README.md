@@ -2,14 +2,17 @@
 
 A Discord bot that joins voice channels and plays radios / YouTube music live streams / any audio URL just by pasting the link.
 
-## Features
+## Commands
 
+Prefix commands (`!`):
 * `!join` — join your voice channel
-* `!play <url>` — play or enqueue a stream (YouTube, YouTube Music, Icecast/Shoutcast radio,
-  Spotify track/playlist/album/artist, Apple Music track/playlist/album, direct stream URLs)
+* `!play <url>` — play/enqueue a stream
 * `!skip`, `!stop`, `!pause`, `!resume` — playback control
 * `!queue` / `!np` — view queue and now-playing
 * `!leave` — disconnect
+
+Slash commands (`/`):
+* `/play <url>` — play/enqueue a stream (YouTube, radio, Spotify, Apple Music, etc.)
 
 Audio is streamed, never downloaded to disk, via **yt-dlp + FFmpeg**.
 
@@ -55,7 +58,7 @@ or Apple Music are not directly streamable; only catalog tracks/playlists/albums
 2. Go to **Bot** → copy the **Token** (reset it if needed) and save it.
 3. Under **Privileged Gateway Intents**, enable **Message Content Intent**.
 4. Go to **OAuth2 → URL Generator**:
-   * Scopes: `bot`
+   * Scopes: `bot` and `applications.commands` (needed for `/play` slash command)
    * Permissions: `Send Messages`, `Read Message History`, `Connect`, `Speak`, `Use Voice Activity`, `Embed Links`
    * Open the generated URL and add the bot to your server.
 

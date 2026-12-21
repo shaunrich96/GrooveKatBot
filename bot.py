@@ -232,7 +232,7 @@ play_state: dict[int, dict] = {}
 # Per-guild control panel: channel + message
 panels: dict[int, dict] = {}
 # Last context per guild (used by the after() callback to chain tracks)
-last_ctx: dict[int, commands.Context] = {}
+last_channel: dict[int, discord.TextChannel] = {}
 
 MAX_PLAYLIST_TRACKS = 50
 
@@ -483,7 +483,7 @@ async def seek_to(guild_id: int, pos: float, vc: discord.VoiceClient | None = No
         if error:
             print(f"[GrooveKatBot] playback error: {error}")
         try:
-            fut = asyncio.run_coroutine_threadsafe(play_next(last_ctx.get(guild_id), vc), bot.loop)
+            fut = asyncio.run_coroutine_threadsafe(play_next(guild_id, last_channel.get(guild_id), vc), bot.loop)
             fut.result(timeout=5)
         except Exception as exc:  # pragma: no cover - loop shutdown path
             print(f"[GrooveKatBot] failed to schedule next track: {exc}")
@@ -547,8 +547,8 @@ async def refresh_panel(guild_id: int, cleared: bool = False) -> None:
     target_channel = None
     if data and data.get("channel"):
         target_channel = data["channel"]
-    elif guild_id in last_ctx:
-        target_channel = last_ctx[guild_id].channel
+    elif guild_id in last_channel:
+        target_channel = last_channel[guild_id]
     if not target_channel:
         return
     try:
@@ -558,10 +558,9 @@ async def refresh_panel(guild_id: int, cleared: bool = False) -> None:
         pass
 
 
-async def play_next(ctx: commands.Context, vc: discord.VoiceClient) -> None:
-    guild_id = ctx.guild.id
-    last_ctx[guild_id] = ctx
-    panels.setdefault(guild_id, {})["channel"] = ctx.channel
+async def play_next(guild_id: int, channel: discord.TextChannel | None, vc: discord.VoiceClient) -> None:
+    last_channel[guild_id] = channel
+    panels.setdefault(guild_id, {})["channel"] = channel
 
     q = queues.get(guild_id)
     if not q:
@@ -583,7 +582,7 @@ async def play_next(ctx: commands.Context, vc: discord.VoiceClient) -> None:
         if error:
             print(f"[GrooveKatBot] playback error: {error}")
         try:
-            fut = asyncio.run_coroutine_threadsafe(play_next(ctx, vc), bot.loop)
+            fut = asyncio.run_coroutine_threadsafe(play_next(guild_id, channel, vc), bot.loop)
             fut.result(timeout=5)
         except Exception as exc:  # pragma: no cover - loop shutdown path
             print(f"[GrooveKatBot] failed to schedule next track: {exc}")
@@ -663,7 +662,7 @@ async def play(ctx: commands.Context, *, url: str) -> None:
         vc = await ctx.author.voice.channel.connect()
 
     q = queues.setdefault(ctx.guild.id, deque())
-    last_ctx[ctx.guild.id] = ctx
+    last_channel[ctx.guild.id] = ctx.channel
     panels.setdefault(ctx.guild.id, {})["channel"] = ctx.channel
 
     async with ctx.typing():
@@ -681,10 +680,47 @@ async def play(ctx: commands.Context, *, url: str) -> None:
         added += 1
 
     if not (vc.is_playing() or vc.is_paused()):
-        await play_next(ctx, vc)
+        await play_next(ctx.guild.id, ctx.channel, vc)
     else:
         extra = f" and {added - 1} more" if added > 1 else ""
         await ctx.send(f"Queued **{tracks[0].title}**{extra} 🎵")
+
+
+@bot.tree.command(name="play", description="Play a URL in voice (YouTube, radio, Spotify, Apple Music, etc.)")
+async def play_slash(interaction: discord.Interaction, url: str) -> None:
+    if not interaction.guild:
+        return await interaction.response.send_message("Use this inside a server.", ephemeral=True)
+    if not interaction.user.voice or not interaction.user.voice.channel:
+        return await interaction.response.send_message("Join a voice channel first, then use /play.", ephemeral=True)
+
+    await interaction.response.defer()
+
+    vc = get_vc(interaction.guild.id)
+    if not vc or not vc.is_connected():
+        vc = await interaction.user.voice.channel.connect()
+
+    q = queues.setdefault(interaction.guild.id, deque())
+    last_channel[interaction.guild.id] = interaction.channel
+    panels.setdefault(interaction.guild.id, {})["channel"] = interaction.channel
+
+    try:
+        tracks = await resolve_source(url, interaction.user)
+    except Exception as exc:
+        return await interaction.followup.send(f"Couldn't load that URL: `{exc}`")
+
+    if not tracks:
+        return await interaction.followup.send("No tracks found for that URL.")
+
+    added = 0
+    for t in tracks:
+        q.append(t)
+        added += 1
+
+    if not (vc.is_playing() or vc.is_paused()):
+        await play_next(interaction.guild.id, interaction.channel, vc)
+    else:
+        extra = f" and {added - 1} more" if added > 1 else ""
+        await interaction.followup.send(f"Queued **{tracks[0].title}**{extra} 🎵")
 
 
 @bot.command(name="skip", help="Skip the current track.")

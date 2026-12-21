@@ -1,0 +1,63 @@
+# GrooveKatBot
+
+A Discord bot that joins voice channels and plays radios / YouTube music live streams / any audio URL just by pasting the link.
+
+## Features
+
+* `!join` — join your voice channel
+* `!play <url>` — play or enqueue a stream (YouTube, YouTube Music, Icecast/Shoutcast radio, direct stream URLs, playlists resolve to first track)
+* `!skip`, `!stop`, `!pause`, `!resume` — playback control
+* `!queue` / `!np` — view queue and now-playing
+* `!leave` — disconnect
+
+Audio is streamed, never downloaded to disk, via **yt-dlp + FFmpeg**.
+
+## Setup
+
+### 1. Create the bot on Discord
+1. Go to the [Discord Developer Portal](https://discord.com/developers/applications) → **New Application** → name it "GrooveKatBot".
+2. Go to **Bot** → copy the **Token** (reset it if needed) and save it.
+3. Under **Privileged Gateway Intents**, enable **Message Content Intent**.
+4. Go to **OAuth2 → URL Generator**:
+   * Scopes: `bot`
+   * Permissions: `Send Messages`, `Read Message History`, `Connect`, `Speak`, `Use Voice Activity`, `Embed Links`
+   * Open the generated URL and add the bot to your server.
+
+### 2. Install system dependencies
+
+FFmpeg must be installed and on your `PATH` (the bot cannot start voice playback without it).
+
+* macOS: `brew install ffmpeg opus`
+* Debian/Ubuntu: `sudo apt install ffmpeg libopus-dev`
+* Windows: download ffmpeg from ffmpeg.org and add `bin` to PATH
+
+### 3. Install Python dependencies
+
+```bash
+cd GrooveKatBot
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 4. Configure
+
+```bash
+cp .env.example .env
+# Edit .env and paste your Discord bot token into DISCORD_TOKEN
+```
+
+### 5. Run
+
+```bash
+source venv/bin/activate
+python bot.py
+```
+
+Then in Discord: `!play https://youtu.be/...` or `!play http://icecast.radio.com:8000/stream`
+
+## Notes
+
+* YouTube live streams and YouTube Music URLs work out of the box via yt-dlp.
+* Radio streams (`.mp3`, `.aac`, `.pls`, `.m3u`, Icecast/Shoutcast) are passed straight to FFmpeg.
+* If voice audio is silent, make sure `libopus` is installed — discord.py needs it to encode voice.

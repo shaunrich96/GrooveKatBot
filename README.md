@@ -5,12 +5,29 @@ A Discord bot that joins voice channels and plays radios / YouTube music live st
 ## Features
 
 * `!join` — join your voice channel
-* `!play <url>` — play or enqueue a stream (YouTube, YouTube Music, Icecast/Shoutcast radio, direct stream URLs, playlists resolve to first track)
+* `!play <url>` — play or enqueue a stream (YouTube, YouTube Music, Icecast/Shoutcast radio,
+  Spotify track/playlist/album/artist, Apple Music track/playlist/album, direct stream URLs)
 * `!skip`, `!stop`, `!pause`, `!resume` — playback control
 * `!queue` / `!np` — view queue and now-playing
 * `!leave` — disconnect
 
 Audio is streamed, never downloaded to disk, via **yt-dlp + FFmpeg**.
+
+### Spotify & Apple Music
+
+Spotify and Apple Music audio is DRM-protected and cannot be streamed directly. GrooveKatBot
+instead resolves the URL to track metadata via the public APIs, then searches YouTube for the
+matching audio and streams that.
+
+* **Spotify** (tracks, playlists, albums, artists): requires `SPOTIFY_CLIENT_ID` and
+  `SPOTIFY_CLIENT_SECRET` in `.env` (create an app at the [Spotify Developer Dashboard]).
+* **Apple Music** (tracks, playlists, albums): uses the public iTunes Search API — no
+  credentials needed.
+
+Playlists are resolved and enqueued (capped at 50 tracks). "Live radio" stations from Spotify
+or Apple Music are not directly streamable; only catalog tracks/playlists/albums resolve.
+
+[Spotify Developer Dashboard]: https://developer.spotify.com/dashboard
 
 ## Setup
 
@@ -45,6 +62,7 @@ pip install -r requirements.txt
 ```bash
 cp .env.example .env
 # Edit .env and paste your Discord bot token into DISCORD_TOKEN
+# (optional) add SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET to resolve Spotify URLs
 ```
 
 ### 5. Run

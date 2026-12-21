@@ -5,8 +5,9 @@ GrooveKatBot — Discord music & radio bot.
 Commands (prefix: !, configurable via BOT_PREFIX in .env):
   !join        Join your voice channel
   !leave       Disconnect from voice
-  !play <url>  Play/enqueue a YouTube video, YouTube Music, live stream,
-               Icecast/Shoutcast radio stream, or any URL yt-dlp/FFmpeg understand
+  !play <url>  Play/enqueue a YouTube video, YouTube Music live stream,
+               Icecast/Shoutcast radio stream, Spotify track/playlist/album/artist,
+               Apple Music track/playlist/album, or any URL yt-dlp/FFmpeg understand
   !skip        Skip the current track
   !stop        Stop playback and clear the queue
   !pause       Pause playback
@@ -15,11 +16,22 @@ Commands (prefix: !, configurable via BOT_PREFIX in .env):
   !np          Show what's playing now
 
 Audio is streamed (never downloaded to disk) via yt-dlp + FFmpeg.
+
+Spotify / Apple Music notes:
+  * Those services' audio is DRM-protected and cannot be streamed directly.
+  * GrooveKatBot resolves the URL to track metadata via the public APIs, then
+    searches YouTube for the matching audio and streams that.
+  * Spotify requires SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET in .env.
+  * Apple Music uses the public iTunes Search API (no credentials needed).
 """
 
 import asyncio
+import json
 import os
+import re
 import sys
+import urllib.parse
+import urllib.request
 from collections import deque
 from dataclasses import dataclass
 
@@ -32,6 +44,8 @@ load_dotenv()
 
 TOKEN = os.getenv("DISCORD_TOKEN")
 PREFIX = os.getenv("BOT_PREFIX", "!")
+SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
+SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 
 FFMPEG_OPTIONS = {
     "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -nostdin",
@@ -47,9 +61,7 @@ YTDL_OPTIONS = {
     "source_address": "0.0.0.0",
 }
 
-
-# discord.py needs libopus to encode voice. Try common names, then Homebrew
-# paths on macOS where ctypes often can't find it on its own.
+# --- Opus voice codec -------------------------------------------------------
 if not discord.opus.is_loaded():
     _opus_candidates = ["libopus-0.dll", "libopus.so.0", "libopus.0.dylib", "libopus.dylib", "opus"]
     if sys.platform == "darwin":
@@ -68,7 +80,125 @@ intents.guilds = True
 
 bot = commands.Bot(command_prefix=commands.when_mentioned_or(PREFIX), intents=intents)
 
+# --- Spotify (optional, via spotipy) ---------------------------------------
+try:
+    import spotipy
+    from spotipy.oauth2 import SpotifyClientCredentials
+    _SPOTIPY_AVAILABLE = True
+except Exception:  # pragma: no cover - optional dependency
+    _SPOTIPY_AVAILABLE = False
 
+
+def _make_spotify_client():
+    if not _SPOTIPY_AVAILABLE:
+        return None
+    if not SPOTIFY_CLIENT_ID or not SPOTIFY_CLIENT_SECRET \
+            or SPOTIFY_CLIENT_ID == "your_spotify_client_id":
+        return None
+    try:
+        return spotipy.Spotify(auth_manager=SpotifyClientCredentials(
+            client_id=SPOTIFY_CLIENT_ID, client_secret=SPOTIFY_CLIENT_SECRET))
+    except Exception:
+        return None
+
+
+_spotify = _make_spotify_client()
+
+SPOTIFY_TRACK_RE = re.compile(r"open\.spotify\.com/track/([a-zA-Z0-9]{22})")
+SPOTIFY_ALBUM_RE = re.compile(r"open\.spotify\.com/album/([a-zA-Z0-9]{22})")
+SPOTIFY_PLAYLIST_RE = re.compile(r"open\.spotify\.com/playlist/([a-zA-Z0-9]{22})")
+SPOTIFY_ARTIST_RE = re.compile(r"open\.spotify\.com/artist/([a-zA-Z0-9]{22})")
+
+
+def spotify_queries(url: str) -> list[str]:
+    """Resolve a Spotify URL to a list of 'Artist - Track' search queries."""
+    if _spotify is None:
+        return []
+
+    m = SPOTIFY_TRACK_RE.search(url)
+    if m:
+        t = _spotify.track(m.group(1))
+        return [f"{t['artists'][0]['name']} - {t['name']}"]
+
+    m = SPOTIFY_ALBUM_RE.search(url)
+    if m:
+        res = _spotify.album_tracks(m.group(1))
+        return [f"{a['artists'][0]['name']} - {a['name']}" for a in res.get("items", [])]
+
+    m = SPOTIFY_PLAYLIST_RE.search(url)
+    if m:
+        queries = []
+        res = _spotify.playlist_items(m.group(1),
+                                      fields="items(track(name,artists(name))),next")
+        while res:
+            for item in res.get("items", []) or []:
+                tr = item.get("track") or item
+                if tr and tr.get("name") and tr.get("artists"):
+                    queries.append(f"{tr['artists'][0]['name']} - {tr['name']}")
+            if res.get("next"):
+                res = _spotify.next(res)
+            else:
+                break
+        return queries
+
+    m = SPOTIFY_ARTIST_RE.search(url)
+    if m:
+        res = _spotify.artist_top_tracks(m.group(1))
+        return [f"{t['artists'][0]['name']} - {t['name']}" for t in res.get("tracks", [])]
+
+    return []
+
+
+# --- Apple Music / iTunes (no credentials) ----------------------------------
+APPLE_MUSIC_RE = re.compile(r"music\.apple\.com|itunes\.apple\.com")
+APPLE_ID_RE = re.compile(r"/(\d{9,})(?:\?|$)")
+
+
+def _itunes_get(params: dict) -> dict:
+    qs = urllib.parse.urlencode(params)
+    with urllib.request.urlopen(f"https://itunes.apple.com/search?{qs}", timeout=20) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _itunes_track_queries(res: dict) -> list[str]:
+    out = []
+    for r in res.get("results", []):
+        artist = r.get("artistName") or r.get("collectionName") or "Unknown Artist"
+        name = r.get("trackName") or r.get("collectionName") or "Unknown Track"
+        out.append(f"{artist} - {name}")
+    return out
+
+
+async def apple_music_queries(url: str) -> list[str]:
+    """Resolve an Apple Music URL to a list of 'Artist - Track' search queries."""
+    queries: list[str] = []
+
+    # 1) Try lookup by the numeric ID embedded in the URL
+    m = APPLE_ID_RE.search(url)
+    if m:
+        try:
+            res = await asyncio.get_event_loop().run_in_executor(
+                None, lambda: _itunes_get({"id": m.group(1), "entity": "song", "limit": 50}))
+            queries = _itunes_track_queries(res)
+        except Exception:
+            pass
+
+    # 2) Fallback: term search from a readable path segment
+    if not queries:
+        pm = re.search(r"/(?:album|playlist|song|artist)/([^?/]+)/\d+", url)
+        term = pm.group(1).replace("-", " ") if pm else None
+        if term:
+            try:
+                res = await asyncio.get_event_loop().run_in_executor(
+                    None, lambda: _itunes_get({"term": term, "entity": "song", "limit": 50}))
+                queries = _itunes_track_queries(res)
+            except Exception:
+                pass
+
+    return queries
+
+
+# --- Track model / resolution ----------------------------------------------
 @dataclass
 class Track:
     title: str
@@ -80,9 +210,11 @@ class Track:
 queues: dict[int, deque[Track]] = {}
 current: dict[int, Track] = {}
 
+MAX_PLAYLIST_TRACKS = 50
+
 
 async def extract_track(url: str, requester: discord.Member | None) -> Track:
-    """Resolve a URL to a playable stream URL using yt-dlp (runs off the event loop)."""
+    """Resolve a direct URL to a playable stream URL using yt-dlp."""
 
     def _extract() -> dict:
         with yt_dlp.YoutubeDL(YTDL_OPTIONS) as ydl:
@@ -98,6 +230,53 @@ async def extract_track(url: str, requester: discord.Member | None) -> Track:
         stream_url=info["url"],
         requester=requester,
     )
+
+
+async def track_from_query(query: str, requester: discord.Member | None) -> Track:
+    """Search YouTube for a query and return the first match as a Track."""
+
+    def _extract() -> dict:
+        with yt_dlp.YoutubeDL(YTDL_OPTIONS) as ydl:
+            info = ydl.extract_info(f"ytsearch:{query}", download=False)
+        if info.get("entries"):
+            info = info["entries"][0]
+        return info
+
+    info = await asyncio.get_event_loop().run_in_executor(None, _extract)
+    vid = info.get("id", "")
+    return Track(
+        title=info.get("title", "Unknown title"),
+        url=info.get("webpage_url") or f"https://www.youtube.com/watch?v={vid}",
+        stream_url=info["url"],
+        requester=requester,
+    )
+
+
+async def resolve_source(url: str, requester: discord.Member | None) -> list[Track]:
+    """Resolve any supported URL to a list of Tracks (YouTube-matched audio)."""
+    if "open.spotify.com" in url:
+        queries = spotify_queries(url)
+        if not queries:
+            raise ValueError(
+                "No Spotify tracks found. Make sure SPOTIFY_CLIENT_ID and "
+                "SPOTIFY_CLIENT_SECRET are set in .env."
+            )
+        tracks = []
+        for q in queries[:MAX_PLAYLIST_TRACKS]:
+            tracks.append(await track_from_query(q, requester))
+        return tracks
+
+    if APPLE_MUSIC_RE.search(url):
+        queries = await apple_music_queries(url)
+        if not queries:
+            raise ValueError("No Apple Music tracks found for that URL.")
+        tracks = []
+        for q in queries[:MAX_PLAYLIST_TRACKS]:
+            tracks.append(await track_from_query(q, requester))
+        return tracks
+
+    # Default: direct URL via yt-dlp (YouTube, radio stream, etc.)
+    return [await extract_track(url, requester)]
 
 
 def get_vc(guild_id: int) -> discord.VoiceClient | None:
@@ -191,7 +370,8 @@ async def leave(ctx: commands.Context) -> None:
         await ctx.send("I'm not in a voice channel.")
 
 
-@bot.command(name="play", aliases=["p"], help="Play a URL: YouTube, radio stream, etc.")
+@bot.command(name="play", aliases=["p"],
+             help="Play a URL: YouTube, radio, Spotify, Apple Music, etc.")
 async def play(ctx: commands.Context, *, url: str) -> None:
     if not ctx.guild:
         return await ctx.send("Use this command inside a server.")
@@ -206,15 +386,23 @@ async def play(ctx: commands.Context, *, url: str) -> None:
 
     async with ctx.typing():
         try:
-            track = await extract_track(url, ctx.author)
+            tracks = await resolve_source(url, ctx.author)
         except Exception as exc:
             return await ctx.send(f"Couldn't load that URL: `{exc}`")
 
-    q.append(track)
+    if not tracks:
+        return await ctx.send("No tracks found for that URL.")
+
+    added = 0
+    for t in tracks:
+        q.append(t)
+        added += 1
+
     if not (vc.is_playing() or vc.is_paused()):
         await play_next(ctx, vc)
     else:
-        await ctx.send(f"Queued: **{track.title}**")
+        extra = f" and {added - 1} more" if added > 1 else ""
+        await ctx.send(f"Queued **{tracks[0].title}**{extra} 🎵")
 
 
 @bot.command(name="skip", help="Skip the current track.")

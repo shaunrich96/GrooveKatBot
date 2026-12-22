@@ -65,12 +65,12 @@ SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 GUILD_ID = os.getenv("GUILD_ID")
 
 FFMPEG_OPTIONS = {
-    "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -nostdin",
+    "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -nostdin -fflags +genpts",
     "options": "-vn",
 }
 
 YTDL_OPTIONS = {
-    "format": "bestaudio/best",
+    "format": "bestaudio[acodec!=none]/best[acodec!=none]/best",
     "noplaylist": True,
     "quiet": True,
     "no_warnings": True,

@@ -1,0 +1,39 @@
+# Unity .gitignore
+
+# Generated files
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+
+# Asset meta files that should be ignored if not using version control for meta files
+# (Uncomment if you want to ignore .meta files - NOT recommended for team projects)
+# *.meta
+
+# Unity generated
+Assets/AssetStoreTools*
+Assets/Plugins/Editor/
+ProjectSettings/EditorSettings*
+
+# Crash report
+crash-report.txt
+
+# IDE
+.vs/
+.idea/
+*.csproj
+*.csproj.user
+*.sln
+*.suo
+*.pidb
+*.booproj
+*.userprefs
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary
+*.tmp
+*.temp

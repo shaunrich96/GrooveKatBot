@@ -171,19 +171,6 @@ function rebuildStats(){SAVE.dmg=1;SAVE.rof=1;SAVE.spd=1;SAVE.hp=4;SKILLS.forEac
 const THEMES={
 temple:{bg:'#14142a',tile:'#2a2a4e',wall:'#4a4a7e',door:'#6cf',bgm:'hub',en:['imp','guard']},
 bazaar:{bg:'#1a1622',tile:'#4a3a5a',wall:'#7a5a8a',door:'#6cf',bgm:'bazaar',en:['guard','cult']},
-jungle,{bg:'#142a14',tile:'#2a4a2a',wall:'#4a7a4a',door:'#6cf',bgm:'jungle',en:['imp','spirit']},
-aqueduct,{bg:'#141a2e',tile:'#2a3a5e',wall:'#4a5a8e',door:'#6cf',bgm:'aqueduct',en:['spirit','cult']},
-grove,{bg:'#1e1a14',tile:'#4a3a2a',wall:'#7a5a4a',door:'#6cf',bgm:'grove',en:['guard','imp']},
-library,{bg:'#1a1424',tile:'#3a2a4e',wall:'#5a4a7e',door:'#6cf',bgm:'library',en:['cult','spirit']},
-mine,{bg:'#1a1814',tile:'#3a302a',wall:'#5a504a',door:'#6cf',bgm:'mine',en:['guard','cult']},
-palace,{bg:'#14141e',tile:'#2a2a4e',wall:'#4a4a7e',door:'#6cf',bgm:'palace',en:['cult','guard']},
-spire,{bg:'#1e1414',tile:'#4e2a2a',wall:'#7e4a4a',door:'#f6f',bgm:'spire',en:['cult','imp']},
-core,{bg:'#0a0a12',tile:'#1a1a2e',wall:'#3a3a6e',door:'#ff6bbd',bgm:'final',en:['cult','spirit','imp']}};
-
-// fix trailing commas above were invalid; redefine cleanly below
-const THEMES={
-temple:{bg:'#14142a',tile:'#2a2a4e',wall:'#4a4a7e',door:'#6cf',bgm:'hub',en:['imp','guard']},
-bazaar:{bg:'#1a1622',tile:'#4a3a5a',wall:'#7a5a8a',door:'#6cf',bgm:'bazaar',en:['guard','cult']},
 jungle:{bg:'#142a14',tile:'#2a4a2a',wall:'#4a7a4a',door:'#6cf',bgm:'jungle',en:['imp','spirit']},
 aqueduct:{bg:'#141a2e',tile:'#2a3a5e',wall:'#4a5a8e',door:'#6cf',bgm:'aqueduct',en:['spirit','cult']},
 grove:{bg:'#1e1a14',tile:'#4a3a2a',wall:'#7a5a4a',door:'#6cf',bgm:'grove',en:['guard','imp']},
@@ -272,9 +259,6 @@ function attackPlayer(){const r={x:P.x+(P.dir>0?P.w: -6),y:P.y+2,w:14,h:10};cons
 
 // ---------- bullets ----------
 function fireBullet(x,y,vx,vy,owner,dmg,col,life,pie){
-bullets.push({x:x,y.y||(y),vx:vx,vy:vy,owner:owner,dmg:dmg,col:col,life:life||60,pie:pie||0,w:4,h:4});}
-// fix typo above
-function fireBullet(x,y,vx,vy,owner,dmg,col,life,pie){
 bullets.push({x:x,y:y,vx:vx,vy:vy,owner:owner,dmg:dmg,col:col,life:life||60,pie:pie||0,w:4,h:4});}
 function playerShoot(){
 const w=WEAP[P.wep];if(P.atk>0)return;P.atk=w.rof*SAVE.rof;const mult=skillOwned('spread')?1:0;let cnt=w.cnt+(P.extraCnt||0);
@@ -282,16 +266,41 @@ for(let i=0;i<cnt;i++){const a=(i-(cnt-1)/2)*w.spr+(mult?0.4*(i-(cnt-1)/2):0);co
 function updateBullets(){
 for(let i=bullets.length-1;i>=0;i--){const b=bullets[i];b.x+=b.vx;b.y+=b.vy;b.life--;if(b.life<=0){bullets.splice(i,1);continue;}
 const tx=Math.floor(b.x/T),ty=Math.floor(b.y/T);const v=tileAt(tx,ty);if(v!=='.'&&v!=='C'&&v!=='P'){if(!b.pie)bullets.splice(i,1);spawnPart(b.x,b.y,b.col,2);continue;}
-if(b.owner==='player'){enemies.forEach(e=>{if(e.dead)return;if(b.x+4>e.x&&b.x<e.x+14&&b.y+4>e.y&&b.y<e.y+14){e.hp-=b.dmg;AUD.sfx('ehit');spawnPart(e.x+7,e.y+7,'#fff',3);if(!b.pie){bullets.splice(i,1);return;}if(e.hp<=0)dieEnemy(e);}});}else{if(b.x+4>P.x&&b.x<P.x+P.w&&b.y+4>P.y&&b.y<P.y+P.h){hurtPlayer(1);bullets.splice(i,1);spawnPart(P.x+5,P.y+7,'#f66',4);continue;}}}}
+if(b.owner==='player'){enemies.forEach(e=>{if(e.dead)return;if(b.x+4>e.x&&b.x<e.x+14&&b.y+4>e.y&&b.y<e.y+14){e.hp-=b.dmg;AUD.sfx('ehit');spawnPart(e.x+7,e.y+7,'#fff',3);if(!b.pie){bullets.splice(i,1);return;}if(e.hp<=0)dieEnemy(e);}});}else{if(b.x+4>P.x&&b.x<P.x+P.w&&b.y+4>P.y&&b.y<P.y+P.h){hurtPlayer(1);bullets.splice(i,1);spawnPart(P.x+5,P.y+7,'#f66',4);continue;}}}
 }
-// fix duplicate function earlier removed below by redefining cleanly at end? Keep single def. Remove the broken first def:
-bullets.fireBullet=null;
-
 // ---------- enemies ----------
 function dieEnemy(e){e.dead=true;AUD.sfx('die');spawnPart(e.x+7,e.y+7,'#f66',6);GAME.rain+=5;if(Math.random()<0.12)spawnItem(e.x+7,e.y+7);if(e===boss){bossDefeated();}}
-function bossDefeated(){AUD.sfx('power');GAME.rain+=100;if(level.final){GAME.state='VICTORY';AUD.music.stop();showOverlay('VICTORY','The monsoon returns. Kaveri restored the rains to the coast.<br>But the spire still holds secrets...','NEW RUN','startRun()','HUB','goHub()');return;}
-if(level.boss){SAVE.maxLvl=Math.max(SAVE.maxLvl,GAME.lvl+1);save();}GAME.state='LEVELEND';GAME.msg='BOSS DEFEATED';GAME.msgT=90;setTimeout(()=>{GAME.state='LEVELEND';},0); rollAfterLevel();}
-function rollAfterLevel(){if(Math.random()<0.30&&!level.final){GAME.msg='HIDDEN SANCTUM AWAITS';GAME.msgT=60;}setTimeout(()=>{if(GAME.state==='LEVELEND'){if(Math.random()<0.30&&!level.final){showOverlay('BONUS LEVEL','A hidden Monsoon Sanctum has appeared. Collect raindrops before the exit!','ENTER','enterBonus','SKIP','nextLevel');}else{nextLevel();}},700);}
+function bossDefeated(){
+  AUD.sfx('power');
+  GAME.rain+=100;
+  if(level.final){
+    GAME.state='VICTORY';
+    AUD.music.stop();
+    showOverlay('VICTORY','The monsoon returns. Kaveri restored the rains to the coast.<br>But the spire still holds secrets...','NEW RUN','startRun()','HUB','goHub()');
+    return;
+  }
+  if(level.boss){SAVE.maxLvl=Math.max(SAVE.maxLvl,GAME.lvl+1);save();}
+  GAME.state='LEVELEND';
+  GAME.msg='BOSS DEFEATED';
+  GAME.msgT=90;
+  setTimeout(()=>{GAME.state='LEVELEND';},0);
+  rollAfterLevel();
+}
+function rollAfterLevel(){
+  if(Math.random()<0.30&&!level.final){
+    GAME.msg='HIDDEN SANCTUM AWAITS';
+    GAME.msgT=60;
+  }
+  setTimeout(()=>{
+    if(GAME.state==='LEVELEND'){
+      if(Math.random()<0.30&&!level.final){
+        showOverlay('BONUS LEVEL','A hidden Monsoon Sanctum has appeared. Collect raindrops before the exit!','ENTER','enterBonus','SKIP','nextLevel');
+      }else{
+        nextLevel();
+      }
+    }
+  },700);
+}
 
 function nextLevel(){if(GAME.lvl>=LEVELS.length-1){GAME.state='VICTORY';AUD.music.stop();showOverlay('VICTORY','The spire is cleared. New levels will rise again.','NEW RUN','startRun()','HUB','goHub()');return;}startLevel(GAME.lvl+1);}
 function goHub(){GAME.state='HUB';drawHub();AUD.music.play('hub');}
@@ -337,7 +346,7 @@ if(b.phT%90===0){fireBullet(b.x+12,b.y+20,dx/Math.hypot(dx,dy||1)*2.8,dy/Math.hy
 }
 if(hitTile(b)){b.vy=0;b.grounded=true;}else{b.vy+=0.4;b.y+=b.vy;}
 if(b.x+24>P.x&&b.x<P.x+P.w&&b.y+28>P.y&&b.y<P.y+P.h){hurtPlayer(1);}
-});}
+}
 
 // ---------- items ----------
 function updateItems(){

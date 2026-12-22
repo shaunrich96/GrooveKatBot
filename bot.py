@@ -279,6 +279,16 @@ async def extract_track(url: str, requester: discord.Member | None) -> Track:
         return info
 
     info = await asyncio.get_event_loop().run_in_executor(None, _extract)
+
+    # YouTube live streams use HLS manifests that FFmpeg cannot play directly.
+    # Give a clear error instead of silent failure.
+    if info.get("is_live"):
+        raise ValueError(
+            "YouTube live streams use HLS manifests that can't be streamed "
+            "directly through FFmpeg. Please use a regular YouTube video URL "
+            "or an Icecast/Shoutcast radio stream URL instead."
+        )
+
     return Track(
         title=info.get("title", "Unknown title"),
         url=info.get("webpage_url") or url,

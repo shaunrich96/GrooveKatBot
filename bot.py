@@ -62,6 +62,7 @@ TOKEN = os.getenv("DISCORD_TOKEN")
 PREFIX = os.getenv("BOT_PREFIX", "!")
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
+GUILD_ID = os.getenv("GUILD_ID")
 
 FFMPEG_OPTIONS = {
     "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -nostdin",
@@ -594,10 +595,16 @@ async def play_next(guild_id: int, channel: discord.TextChannel | None, vc: disc
 @bot.event
 async def on_ready() -> None:
     print(f"[GrooveKatBot] Logged in as {bot.user} (id: {bot.user.id})")
-    print("[GrooveKatBot] Ready. Use !play <url> to stream audio.")
+    print("[GrooveKatBot] Ready. Use !play <url> or /play to stream audio.")
     try:
-        synced = await bot.tree.sync()
-        print(f"[GrooveKatBot] Synced {len(synced)} slash command(s).")
+        if GUILD_ID:
+            guild = discord.Object(id=int(GUILD_ID))
+            bot.tree.copy_global_to(guild=guild)
+            synced = await bot.tree.sync(guild=guild)
+            print(f"[GrooveKatBot] Synced {len(synced)} slash command(s) to guild {GUILD_ID}.")
+        else:
+            synced = await bot.tree.sync()
+            print(f"[GrooveKatBot] Synced {len(synced)} global slash command(s) (may take up to an hour to appear).")
     except Exception as exc:
         print(f"[GrooveKatBot] Slash sync skipped: {exc}")
 

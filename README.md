@@ -85,6 +85,7 @@ pip install -r requirements.txt
 cp .env.example .env
 # Edit .env and paste your Discord bot token into DISCORD_TOKEN
 # (optional) add SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET to resolve Spotify URLs
+# (optional) add GUILD_ID=your_server_id_here for instant slash-command sync
 ```
 
 ### 5. Run

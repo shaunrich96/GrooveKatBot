@@ -410,8 +410,11 @@ function gameOver(){GAME.state='GAMEOVER';AUD.music.stop();AUD.sfx('die');SAVE.r
 window.startRun=startRun;window.goHub=goHub;window.enterBonus=enterBonus;window.nextLevel=nextLevel;window.openSkill=openSkill;window.closeSkill=closeSkill;
 
 // ---------- boot ----------
-function boot(){AUD.init();GAME.state='MENU';showOverlay('Kaveri: Monsoon Spire','A temple dancer ascends the Spire of Nine Skies<br>to restore the stolen monsoon.<br><br>Z Shoot &bull; X Dash &bull; Arrows Move &bull; 1-5 Weapon &bull; S Skill Tree','NEW RUN','startRun()','HUB','goHub()');OH.textContent='Pixel art &bull; Chiptune &bull; Boss every 3 levels &bull; Hidden sanctums';}
+const SK=document.getElementById('sk');
+function boot(){try{GAME.state='MENU';SK.classList.remove('show');OV.classList.remove('show');AUD.init().catch(()=>{});showOverlay('Kaveri: Monsoon Spire','A temple dancer ascends the Spire of Nine Skies<br>to restore the stolen monsoon.<br><br>Z Shoot &bull; X Dash &bull; Arrows Move &bull; 1-5 Weapon &bull; S Skill Tree','NEW RUN','startRun()','HUB','goHub()');OH.textContent='Pixel art &bull; Chiptune &bull; Boss every 3 levels &bull; Hidden sanctums';}catch(e){OV.classList.add('show');OT.textContent='ERROR';OP.textContent='Failed to start: '+e.message;OB.innerHTML='<button class="btn" onclick="location.reload()">RELOAD</button>';}}
+function initGame(){if(GAME.state!=='MENU'&&GAME.state!=='HUB')boot();}
 window.addEventListener('load',boot);
+window.addEventListener('DOMContentLoaded',initGame);
 
 // ---------- main loop ----------
 function loop(){if(GAME.state==='PLAYING'&&!GAME.pause)update();if(GAME.state==='HUB')drawHub();else if(GAME.state!=='SKILL'&&GAME.state!=='MENU')draw();requestAnimationFrame(loop);}

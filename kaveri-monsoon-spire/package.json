@@ -1,0 +1,24 @@
+{
+  "name": "kaveri-monsoon-spire",
+  "title": "Kaveri: Monsoon Spire",
+  "description": "A pixel-art Metroidvania bullet-rain game starring Kaveri, a South Indian temple dancer (brown skin, pink hair, blue Jasmine-like silks) who climbs the Spire of Nine Skies to restore the stolen monsoon. Boss every 3 levels, hidden sanctums, persistent skill tree, 5-weapon arsenal, chiptune soundtrack.",
+  "version": "1.0.0",
+  "author": "Shaun Rich",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shaunrich96/GrooveKatBot.git",
+    "directory": "kaveri-monsoon-spire"
+  },
+  "keywords": [
+    "metroidvania",
+    "bullet-rain",
+    "pixel-art",
+    "platformer",
+    "html5",
+    "game"
+  ],
+  "scripts": {
+    "start": "python -m http.server 8000"
+  }
+}

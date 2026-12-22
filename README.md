@@ -29,6 +29,13 @@ The panel updates live as tracks change. Seek works by restarting FFmpeg at a `-
 
 Discord has no native "drag-to-seek" UI component for bots, so seeking is via the ±10s buttons and the seconds-input modal.
 
+### YouTube live streams
+
+YouTube live streams (24/7 radio streams, etc.) use HLS manifests that
+**cannot be played directly through FFmpeg**. If you paste a YouTube live
+stream URL, GrooveKatBot will tell you it's not supported. Use a regular
+YouTube video URL instead, or an Icecast/Shoutcast radio stream URL.
+
 ### Screenshare / video live streams
 
 discord.py exposes **no public screenshare or send-video API for bot voice clients** (there is no `FFmpegVideoSource` and no video methods on `VoiceClient`), so a bot account cannot start a screenshare live stream in a Discord voice channel.
